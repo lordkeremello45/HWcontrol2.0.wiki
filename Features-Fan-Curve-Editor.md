@@ -1,27 +1,25 @@
 # Fan Curve Editor
 
-## Current status
+HWControl provides a point-based Smart Fan Curve editor in the dashboard.
 
-A full point-based fan-curve editor is **not yet implemented** in the current repository.
+## Current behavior
 
-What exists today is profile-based fan control:
+- temperature/fan points can be added, edited through the point sliders, removed and reset;
+- the curve is persisted locally;
+- linear interpolation is used between points;
+- automatic control is capability-gated and remains disabled when the bridge reports monitor-only hardware;
+- the controller applies smoothing, a minimum fan floor, a minimum target delta and a minimum command interval;
+- invalid or missing thermal telemetry resets the controller and fails closed;
+- critical temperatures (95 °C and above) block automatic fan commands.
 
-- a Fan Hızı slider from 0–100%;
-- named presets;
-- a saved Manual profile;
-- a bridge command path for `Fan Hızı`.
+## Backend support
 
-The UI therefore supports controlled fan target values where the backend implements the operation, but it does not yet expose a graph with temperature → fan-speed curve points.
+The GUI does not imply hardware support. The bridge exposes fanControlSupported and fanControlBackend from the native/platform backend.
 
-## Planned direction
+Linux currently has a conservative hwmon backend. Automatic discovery is enabled only when exactly one writable PWM target has a matching fan input; ambiguous systems must explicitly set HWCONTROL_HWMON_PWM.
 
-A future curve editor can build on the existing profile mechanism with:
+Windows and macOS remain monitor-only until a validated vendor/EC backend is available for the target hardware matrix.
 
-- temperature/fan control points;
-- interpolation;
-- minimum/maximum fan bounds;
-- hysteresis;
-- apply/revert;
-- per-device profiles.
+## Safety boundary
 
-Until that is implemented, documentation should refer to the feature as profile-based fan control rather than a completed fan-curve editor.
+Fan commands remain HMAC-authenticated, range-validated and fail-closed at the bridge boundary. The application never treats missing temperature telemetry as safe.
