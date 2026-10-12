@@ -1,6 +1,6 @@
 # Performance Mode — Research and Implementation Plan
 
-**Status: PHASE 2 WINDOWS ADAPTER IMPLEMENTED; RUNTIME VALIDATION PENDING**
+**Status: PHASE 4 MACOS CAPABILITY REVIEW COMPLETE; MANUAL GUIDANCE ADDED; AUTOMATION NOT IMPLEMENTED**
 
 This document separates HWcontrol2.0's in-app presets from operating-system power modes and hardware fan control. A GUI preset must not be presented as a system-wide performance change unless the relevant platform backend confirms that the OS setting was changed.
 
@@ -32,16 +32,19 @@ Each capability reports one of: supported, applied, unsupported, or failed. Neve
 
 ### Linux
 
-- Prefer an integration with the system's existing power-profile service (for example, power-profiles-daemon through its D-Bus API) when installed and when it advertises the requested profile.
+- **Implemented adapter:** the Go bridge queries the system D-Bus property `net.hadess.PowerProfiles.ActiveProfile` using `busctl`, and supports the standard `power-saver`, `balanced`, and `performance` profiles exposed by power-profiles-daemon.
+- The adapter reads the active profile before writing, sets only the requested system profile, then reads it back. If readback fails or disagrees, it attempts rollback only while the active profile still equals the value HWcontrol requested, avoiding overwriting an intervening user/system change.
+- The adapter has no shell interpolation, does not write CPUFreq sysfs directly, and uses short command timeouts. If `busctl`, the service, or policy authorization is unavailable, the operation fails explicitly instead of reporting success.
+- Linux power-profiles-daemon exposes one active system profile; the adapter does not claim independent AC and battery profiles. Service/polkit policy can deny writes on some systems.
 - Do not directly write CPUFreq sysfs knobs as a universal solution. The Linux kernel documents that the performance governor requests the highest frequency within a policy's allowed limit, not an unconditional hardware maximum. Driver, firmware, thermal, and policy constraints still apply.
-- If no supported profile service exists, keep OS power control unavailable; do not require root access or silently modify system files.
-- Source: https://docs.kernel.org/admin-guide/pm/cpufreq.html
+- Sources: https://freedesktop.org/software/power-profiles-daemon/ and https://docs.kernel.org/admin-guide/pm/cpufreq.html
 
-### macOS
+### macOS — Phase 4 capability review
 
-- Apple's Power Modes vary by model, chip, macOS version, and power source. High Power Mode is only available on specific Apple silicon models and can increase fan noise; Low Power Mode trades performance for lower energy use.
-- Do not advertise a universal macOS High Power Mode switch. First detect OS version/model capability and use a documented, supported interface. Until a supported automation interface is validated, expose status/help rather than simulating a successful change.
-- Source: https://support.apple.com/en-us/101613
+- **Decision: automatic power-mode switching is not implemented.** Apple's supported user-facing modes vary by exact Mac model, chip, macOS version, and power source. High Power Mode is limited to specific models and may increase fan noise; Low Power Mode trades energy use/performance.
+- Apple's public support guidance documents changing modes in System Settings (Battery or Energy) and identifies supported model families. The reviewed public documentation does not establish a stable, supported general-purpose API for HWcontrol to set and read back High Power Mode across the target macOS 14+ Apple Silicon matrix.
+- HWcontrol therefore provides a link to Apple's official guide rather than calling undocumented/private APIs, parsing unstable UI internals, or claiming a mode changed when it cannot verify the result.
+- Official guide: https://support.apple.com/en-us/101613
 
 ### GPU vendor settings
 
@@ -65,10 +68,10 @@ Each capability reports one of: supported, applied, unsupported, or failed. Neve
 
 ## Proposed rollout
 
-1. **Phase 1 — honest UI and capability reporting:** separate in-app fan preset state from OS power mode; no privileged writes.
-2. **Phase 2 — Windows 11 adapter:** implement configured-mode read/write with AC/DC separation, state read-back, rollback, and unit/integration tests. Windows 10 remains explicitly unsupported for this adapter unless a separately validated path is added.
-3. **Phase 3 — Linux adapter:** integrate with a detected power-profile service and its advertised capabilities; never require root for the initial implementation.
-4. **Phase 4 — macOS:** only implement automated changes after confirming a supported public API for the target OS/model matrix.
+1. **Phase 1 — honest UI and capability reporting:** implemented.
+2. **Phase 2 — Windows 11 adapter:** implemented; runtime validation remains pending. Windows 10 is unsupported by this API path.
+3. **Phase 3 — Linux adapter:** implemented through power-profiles-daemon over system D-Bus; runtime validation on a Linux host with the service remains pending.
+4. **Phase 4 — macOS:** capability review complete; UI now links to Apple's supported guide. Automated mode switching remains unavailable until a documented, stable public API supports detection, write, and read-back across the target OS/model matrix.
 5. **Phase 5 — optional vendor adapters:** per-GPU/per-app integrations, opt-in and separately tested.
 
 ## Phase 2 — Windows power-mode adapter
@@ -77,7 +80,7 @@ Each capability reports one of: supported, applied, unsupported, or failed. Neve
 - The Performance Lab now exposes separate AC (plugged-in) and DC (battery) choices for Balanced, Best Power Efficiency, and Best Performance, plus a readback action. It does not automatically force Best Performance on battery.
 - The bridge checks whether the APIs exist at runtime, reads the configured modes, applies only the selected supply mode, and reads back the result. If readback does not confirm the requested state, it attempts to restore the prior setting for that same supply mode.
 - The bridge protocol now returns a response for successful hardware-control commands. Previously, the generic command path could execute a command without writing a success response, leaving the GUI waiting for a response timeout; this is corrected as part of the bridge integration.
-- Windows 10 and non-Windows systems are reported as unsupported by this adapter. The effective power mode can still be overridden by Windows, firmware, thermal limits, and other system signals.
+- Windows 10 is unsupported by this API adapter. Linux has a separate power-profiles-daemon adapter; macOS automation remains unavailable. The effective power mode can still be overridden by Windows, firmware, thermal limits, and other system signals.
 - API references:
   - https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-powergetuserconfiguredacpowermode
   - https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-powergetuserconfigureddcpowermode
@@ -85,19 +88,28 @@ Each capability reports one of: supported, applied, unsupported, or failed. Neve
   - https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-powersetuserconfigureddcpowermode
 - **Validation status: UNVERIFIED.** The adapter and unit tests have been committed, but Go tests, Windows cross-compilation, and Windows 11 hardware/runtime tests have not yet been run. Do not treat this as verified support until CI and a Windows 11 smoke test pass.
 
+## Phase 3 — Linux power-profile adapter
+
+- Added `power_mode_linux.go`, which queries `net.hadess.PowerProfiles.ActiveProfile` using `busctl` and supports `power-saver`, `balanced`, and `performance`.
+- The adapter reads the active profile before changing it, applies the requested system profile, and reads back the value. If confirmation fails, it attempts rollback only while the active profile still matches the value HWcontrol requested.
+- Commands use argument arrays (no shell interpolation) and short timeouts. If `busctl`, power-profiles-daemon, or policy authorization is unavailable, the bridge returns an explicit error instead of pretending the change succeeded.
+- Linux exposes one active system profile through this interface; the adapter does not claim independent AC and battery settings. It does not write CPUFreq sysfs directly or bypass thermal/firmware limits.
+- Unit tests cover busctl string parsing and supported profile mappings. **Validation status: UNVERIFIED** until Go CI and a Linux runtime test with power-profiles-daemon complete.
+
 ## Current UI state
 
 - Performance Mode toggle is available in the dashboard. Activating it plays the existing locally synthesized mode sound, opens the Performance Lab panel, and animates the dashboard accent from blue to red.
 - The toggle selects the existing app-level Performance preset (fan target 85%, AI target 100%). A physical fan command is sent only when the bridge reports fan-control support; this does not imply that an OS power mode or overclock was applied.
-- Performance Lab explicitly labels game-process prioritization, per-application RAM budgets, CPU/GPU overclocking, and OS power-mode changes as **NOT IMPLEMENTED**. These are informational capability rows, not active controls.
+- Performance Lab labels game-process prioritization, per-application RAM budgets, and CPU/GPU overclocking as **NOT IMPLEMENTED**. OS power-profile controls are separately available for supported Windows 11 and Linux systems. On macOS, Performance Lab links to Apple's official guide; automatic switching remains unavailable.
 - Generic “allocate N GiB to any application” is not a valid cross-platform promise. A future implementation must define whether it limits a managed process or configures an OS-specific mechanism, report the effective value, and avoid pretending that memory was reserved.
-- No voltage, clock, power-limit, process-priority, or OS power-mode setting is changed by the current Performance Mode toggle.
+- No voltage, clock, power-limit, or process-priority setting is changed by the current Performance Mode toggle. OS power profiles can be changed separately from Performance Lab on supported Windows 11/Linux systems. macOS mode selection remains a user action in Apple's supported settings UI.
 
 ## Current HWcontrol2.0 status
 
 - In-app Quiet/Balanced/Performance preset buttons: **IMPLEMENTED**, but they primarily set application-level values and only send fan commands when the bridge reports fan-control support.
 - Windows 11 configured OS power-mode adapter: **IMPLEMENTED, VALIDATION PENDING**.
-- Linux and macOS OS power-mode adapters: **NOT IMPLEMENTED**.
+- Linux power-profiles-daemon adapter: **IMPLEMENTED, RUNTIME VALIDATION PENDING**.
+- macOS automated OS power-mode adapter: **NOT IMPLEMENTED**; official Apple guidance is linked from Performance Lab.
 - Universal CPU/GPU clock or voltage tuning: **NOT IMPLEMENTED**.
 - Per-vendor GPU driver power-mode integration: **NOT IMPLEMENTED**.
 - Platform hardware behavior and performance gains: **UNVERIFIED** until tested on real supported systems.
