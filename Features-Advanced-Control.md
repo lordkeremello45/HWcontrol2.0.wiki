@@ -16,10 +16,12 @@ Rules are evaluated locally. They only result in hardware commands when the brid
 
 ## Game Mode
 
-Game Mode may apply a predefined fan target when game detection is active, but it is also capability-gated.
+Game Mode applies the selected per-game fan target to every supported fan channel. Each channel's previous target is retained separately and restored when the game session ends or changes. The target remains a floor for thermal automation; critical-temperature emergency cooling takes priority. These writes are still capability-gated.
 
 ## Backend support
 
 A GUI control is not proof of hardware support. The bridge is the source of truth for fanControlSupported, fanControlBackend and thermal safety state.
 
-Linux currently has a conservative single-target hwmon PWM backend. Windows and macOS vendor/EC control remain unavailable until validated against real hardware.
+Linux exposes independently discovered hwmon PWM channels with individual HMAC-authenticated targets. A channel is writable only when its matching fanN_input RPM sensor exists, pwmN_enable is already in manual mode, and the PWM path is writable. Each channel can use its own curve and CPU/GPU/hottest-valid sensor source; missing selected-sensor data pauses that channel's curve.
+
+Windows and macOS remain monitor-only for per-channel fan control until validated vendor/EC adapters are implemented and tested against the target hardware matrix.
