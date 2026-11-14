@@ -4,7 +4,7 @@ Healthy Core is an observation-only first implementation for HWcontrol2.0. It pr
 
 ## Current implementation
 
-The deterministic Go package is at `bridge_service/healthycore` and models CPU, GPU, and RAM evidence separately. RAM utilization is contextual only and never produces a RAM health score by itself. The Flutter dashboard now includes a Healthy Core card that summarizes the existing bounded local telemetry history (up to 720 samples) for CPU and GPU, and only shows a score after at least 12 valid temperature samples for that device. It also displays current and peak RAM utilization from available local telemetry, but labels RAM health as unknown until trustworthy hardware/ECC error counters or a vendor health report can be connected. The dashboard score is explicitly a thermal-condition indicator, not wear. The Go package accepts a device kind, sample count, maximum observed temperature plus a device-specific thermal limit, thermal-throttling event count, observed hardware/driver error count, and an optional trusted vendor health percentage.
+The deterministic Go package is at `bridge_service/healthycore` and models CPU, GPU, and RAM evidence separately. RAM utilization is contextual only and never produces a RAM health score by itself. The Flutter dashboard includes a Healthy Core card that summarizes the bounded local telemetry history (up to 720 samples) for CPU and GPU, and only shows a score after at least 12 valid temperature samples for that device. It also displays current and peak RAM utilization from available local telemetry, but labels RAM health as unknown until trustworthy hardware/ECC error counters or a vendor health report can be connected. The dashboard score is explicitly a thermal-condition indicator, not wear. The Go package accepts a device kind, sample count, maximum observed temperature plus a device-specific thermal limit, thermal-throttling event count, observed hardware/driver error count, and an optional trusted vendor health percentage.
 
 - No usable evidence returns `condition_index: null` and `insufficient_data`, never a fabricated 100/100.
 - Temperature is evaluated only when a device-specific thermal limit is supplied.
@@ -27,6 +27,6 @@ cd bridge_service
 go test ./healthycore
 ```
 
-## Remaining integration work
+## Remaining limitations
 
-This package is a tested calculation boundary, not yet a live dashboard feature. The next integration slice must connect real telemetry and trustworthy error/throttle signals to this API, persist a privacy-conscious local history, expose results in Flutter, and verify platform-specific sensor availability. Do not populate the score with synthetic/sample values or present missing data as healthy. Longer-term wear/lifetime estimation requires validated device-specific models and independent calibration data.
+The dashboard currently derives the indicator from its bounded local CPU/GPU temperature history and available RAM utilization. Trusted vendor health percentages, ECC/error counters and a complete cross-platform source of throttling/error evidence are not yet integrated. RAM health therefore remains unknown rather than receiving a fabricated score. Physical-device validation across the supported hardware matrix remains pending. Do not populate the score with synthetic/sample values or present missing data as healthy. Longer-term wear/lifetime estimation requires validated device-specific models and independent calibration data.

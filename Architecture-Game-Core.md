@@ -2,9 +2,9 @@
 
 ## Status
 
-**PARTIAL — portable foundation implemented; first Direct3D 12 triangle sample added. Production renderer backends are not implemented.**
+**PARTIAL — portable foundation, backend-neutral GPU resource/device contracts and a first Direct3D 12 triangle sample are implemented. Production renderer backends are not implemented.**
 
-This architecture targets Windows 10/11 x64, Linux x64 and macOS 14+ Apple Silicon. Current code provides deterministic backend-selection policy, a backend-neutral render-graph compiler and a Windows-only Direct3D 12 triangle sample. The sample creates a Win32 window and D3D12 device/swapchain, compiles a minimal HLSL shader at runtime and submits a synchronized triangle frame. It is an isolated bring-up sample, not yet the production GAL, reusable 2D/3D renderer or cross-platform window layer.
+This architecture targets Windows 10/11 x64, Linux x64 and macOS 14+ Apple Silicon. Current code provides deterministic backend-selection policy, a backend-neutral render-graph compiler, backend-neutral GPU resource descriptors and device/backend interfaces, and a Windows-only Direct3D 12 triangle sample. The sample creates a Win32 window and D3D12 device/swapchain, compiles a minimal HLSL shader at runtime and submits a synchronized triangle frame. It is an isolated bring-up sample, not yet the production GAL, reusable 2D/3D renderer or cross-platform window layer.
 
 Game Core is an independent native product. It must build and run without HWcontrol2.0, the Go bridge, hardware-monitoring services or the Flutter dashboard. Optional HWcontrol integration may consume Game Core telemetry, but the engine must never require HWcontrol to launch.
 
@@ -93,7 +93,7 @@ The current implementation contains a pure policy function. Real backend adapter
 6. For an explicit preference, do not silently switch APIs. Fallback is allowed only when the caller opts in.
 7. Return the selected API and a reason code; otherwise return a typed failure.
 
-Device enumeration is deliberately separate. A future adapter must report API version, vendor/device identity, queue families, presentation support, feature/extension support, memory budget and driver diagnostics before it can become a ready candidate.
+Device enumeration is deliberately separate. A future adapter must report API version, vendor/device identity, queue families, presentation support, feature/extension support, memory budget and driver diagnostics before it can become a ready candidate. The new `device.hpp` and `gpu_types.hpp` define the initial backend-neutral device/resource contract only; they do not implement GPU allocation, command submission or any native backend.
 
 ## Render Graph algorithm
 
@@ -241,3 +241,73 @@ CI validates the portable foundation on Windows x64, Linux x64 and an Apple Sili
 - SDL3 Vulkan surface creation: https://wiki.libsdl.org/SDL3/SDL_Vulkan_CreateSurface
 - SDL3 window flags and drawable pixel sizing: https://wiki.libsdl.org/SDL3/SDL_CreateWindow
 - Mesa KosmicKrisp platform requirements: https://docs.mesa3d.org/drivers/kosmickrisp.html
+
+## GPU vendor ecosystem integrations
+
+Game Core is graphics-API-first and vendor-neutral. NVIDIA and AMD integrations are optional extensions layered on top of the selected Direct3D 12 or Vulkan device; they are not mandatory engine dependencies and must never be used to identify the active graphics API.
+
+The portable contract in `graphics/vendor_extensions.hpp` provides:
+
+- PCI vendor identification for NVIDIA, AMD, Intel and Apple.
+- A vendor-extension probe interface implemented only by optional platform/vendor modules.
+- Explicit extension states (`not_probed`, `unavailable`, `ready`, `failed`).
+- Runtime feature reporting for upscaling, frame generation, low latency, ray tracing and GPU debug markers.
+
+A PCI vendor ID is identification metadata, not proof of SDK availability or feature support. Optional features are usable only when the corresponding backend/extension probe reports `ready` and includes that feature. Missing SDKs, unsupported drivers, unsupported devices and failed initialization must remain visible as unavailable/failed states; they must not silently fall back to a different vendor implementation.
+
+### NVIDIA
+
+Potential optional integrations, subject to SDK terms, supported hardware/driver versions and runtime validation:
+
+- DLSS SDK for supported upscaling and frame-generation paths.
+- NVIDIA Reflex SDK for supported low-latency paths.
+- NVIDIA Nsight Graphics as a developer profiling/debugging workflow, not a runtime dependency.
+
+### AMD
+
+Potential optional integrations, subject to SDK terms, supported hardware/driver versions and runtime validation:
+
+- FidelityFX / FSR for supported upscaling and related rendering features.
+- AMD Radeon GPU Profiler (RGP) as a developer profiling workflow, not a runtime dependency.
+
+FSR and other cross-vendor technologies must not be artificially restricted to AMD hardware. Feature availability belongs to the concrete implementation's capability probe, not a vendor-name check.
+
+### Intel and Apple
+
+Intel remains a first-class graphics vendor through the common Direct3D 12/Vulkan paths. Apple GPUs use the native Metal backend. Vendor-specific modules are optional; the portable engine and baseline renderers must continue to work without NVIDIA/AMD SDKs.
+
+### HWVision boundary
+
+HWVision is a separate product and its source tree is not part of this repository. Its future GPU-compute integrations should be designed independently from Game Core's graphics renderer:
+
+- NVIDIA compute: CUDA and, where appropriate, TensorRT.
+- AMD compute: ROCm and supported libraries.
+- Shared product-level compute interface: explicit device discovery, capability checks, memory ownership, asynchronous execution and CPU fallback where feasible.
+
+Do not route HWVision compute workloads through Game Core's graphics abstraction merely because both products use GPUs. A shared, separately versioned GPU capability/telemetry contract may be considered later, but neither product should require the other to start.
+
+**Implementation status:** vendor identification and the optional extension/probe contract are implemented in the portable Game Core API. No NVIDIA DLSS/Reflex SDK adapter, AMD FidelityFX/FSR adapter, Nsight/RGP automation, CUDA/TensorRT integration or ROCm integration is implemented by this change. These require separate SDK-specific modules and supported hardware/driver validation.
+
+
+
+### Vendor extension security boundary
+
+Every optional vendor adapter result must pass
+`validate_vendor_extension_info` before its feature bits are consumed.
+
+- The adapter identity, reported vendor and selected GPU vendor ID must agree.
+- Unknown feature bits are rejected rather than ignored.
+- A feature mask is valid only in the `ready` state; failed, unavailable and
+  unprobed adapters must report no usable features.
+- A `ready` adapter must report at least one known feature.
+- Diagnostics are bounded to 4 KiB so an adapter cannot return unbounded
+  diagnostic payloads through this interface.
+- A vendor ID is only a consistency check. The adapter must still perform
+  real SDK, driver, device and per-feature capability checks before reporting
+  a feature as ready.
+
+This validation protects the engine from inconsistent adapter metadata; it
+does not sandbox native SDK code. Vendor adapters are trusted, version-pinned
+build components. Do not load arbitrary third-party DLLs, shared objects or
+framework bundles into the renderer process. SDK acquisition, license review,
+signature/integrity checks and hardware validation remain release gates.
